@@ -1,3 +1,7 @@
+# repo
+
+![Quox project overview](docs/assets/readme-hero.png)
+
 <p align="center">
   <a href="https://skillrights.org"><img src="site/assets/src/mark-hand-flame.png" alt="SkillRights mark: an open hand holding a flame" width="140"></a>
 </p>
