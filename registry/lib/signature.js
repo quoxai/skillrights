@@ -47,6 +47,49 @@ function sshString(buf, offset) {
   return { value: buf.subarray(offset + 4, offset + 4 + len), next: offset + 4 + len };
 }
 
+// The log is public and permanent, so these two fields may hold a key and a
+// signature and nothing else (2026-12-23). A key or signature the registry
+// can read but not check, such as an RSA key, is still accepted and recorded
+// as unverified. Free text is refused.
+const SSH_KEY_RE = /^((?:ssh|ecdsa|sk)-[A-Za-z0-9@.-]+)[ \t]+([A-Za-z0-9+/]+={0,2})$/;
+const PEM_KEY_RE = /^-----BEGIN ((?:RSA )?PUBLIC KEY)-----[A-Za-z0-9+/=\s]+-----END \1-----$/;
+const SSH_SIGNATURE_RE = /^-----BEGIN SSH SIGNATURE-----([A-Za-z0-9+/=\s]+)-----END SSH SIGNATURE-----$/;
+const RAW_SIGNATURE_RE = /^(?:skillrights-protect-v1:)?(?:ed25519:)?([A-Za-z0-9+/]+={0,2})$/;
+
+export function isKeyFormat(publicKey) {
+  const value = publicKey.trim();
+  const ssh = SSH_KEY_RE.exec(value);
+  if (ssh) return sshString(Buffer.from(ssh[2], 'base64'), 0)?.value.toString() === ssh[1];
+  if (PEM_KEY_RE.test(value)) {
+    try { return Boolean(createPublicKey(value)); } catch { return false; }
+  }
+  return HEX64_RE.test(value.replace(/^ed25519:/, ''));
+}
+
+// SSHSIG (OpenSSH PROTOCOL.sshsig): magic, version, then key, namespace,
+// reserved, hash name and signature, with nothing left over.
+function isSshSignature(bytes) {
+  if (bytes.subarray(0, 6).toString() !== 'SSHSIG') return false;
+  const parts = [];
+  let offset = 10;
+  while (parts.length < 5) {
+    const part = sshString(bytes, offset);
+    if (!part) return false;
+    parts.push(part.value);
+    offset = part.next;
+  }
+  const [, namespace, reserved, hash] = parts.map(String);
+  return offset === bytes.length && namespace === 'skillrights' && reserved === '' && /^sha(?:256|512)$/.test(hash);
+}
+
+export function isSignatureFormat(signature) {
+  const value = signature.trim();
+  const armoured = SSH_SIGNATURE_RE.exec(value);
+  if (armoured) return isSshSignature(Buffer.from(armoured[1], 'base64'));
+  const raw = RAW_SIGNATURE_RE.exec(value);
+  return Boolean(raw) && parseSignature(raw[1]) !== null;
+}
+
 /** Parses the key encodings a registrant may plausibly submit. Returns a
  *  KeyObject, or null for anything unparseable (never throws). */
 export function parsePublicKey(publicKey) {

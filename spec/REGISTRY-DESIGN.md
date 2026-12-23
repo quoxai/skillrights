@@ -101,10 +101,14 @@ as `signatureVerified`:
   string as UTF-8 bytes). Keys are accepted as SPKI PEM, an OpenSSH
   `ssh-ed25519` line, or 32 raw bytes in hex with an optional `ed25519:`
   prefix; signatures as 64 raw bytes in hex or base64.
-- **false** for everything else, including unparseable keys, unparseable
-  signatures, signatures over other bytes, and formats the registry cannot
-  relate to the hash. A malformed submission is recorded as unverified, not
-  refused with an error.
+- **false** for a real key and signature the registry cannot match to the
+  hash: a signature over other bytes, a key type it does not check, or an
+  SSH signature over the manifest file.
+- **refused** since 2026-12-23 when `publicKey` or `signature` is not in a
+  known format. Until then any text was stored as unverified, and the log is
+  public and permanent, so a user name or address sent by mistake would have
+  stayed there. A key is accepted without its comment, and stored without the
+  spaces around it. `meta` as a whole is limited to 4000 characters of JSON.
 - **absent** when the record carries no signature at all.
 
 What the CLI submits, since 0.2.4 (SR-SIGV, 2026-09-11): the CLI reads the

@@ -18,8 +18,13 @@ const SECRET_SHAPES = [
   /\bnpm_[A-Za-z0-9]{20,}/,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
   /\bAKIA[A-Z0-9]{16}\b/,
+  /\bAIza[A-Za-z0-9_-]{30,}/,
+  /\bglpat-[A-Za-z0-9_-]{16,}/,
+  /\bwhsec_[A-Za-z0-9+/=]{16,}/,
+  /(?<![\w-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, // a JWT
   /\bbearer\s+[A-Za-z0-9._~+/-]{16,}/i,
-  /\b(?:password|passwd|secret|token|api[-_]?key)\s*[=:]\s*\S{6,}/i,
+  // A whole value like <your-token> is documentation, not a secret.
+  /\b(?:password|passwd|secret|token|api[-_]?key)\s*[=:]\s*(?!["'`]?<[a-z][a-z _-]*>["'`]?(?:[\s.,;)]|$))\S{6,}/i,
   /\/\/[^\s/:@]+:[^\s/@]+@/,
 ];
 
@@ -33,15 +38,37 @@ function hasAddress(text) {
   return [...v4, ...v6].some((a) => net.isIP(a) && !EXAMPLE_ADDRESS.test(a));
 }
 
+// Example domains (RFC 2606) and the git@host form of a repository address name nobody.
+function hasEmail(text) {
+  return [...text.matchAll(/(?<![\w.+-])([\w.+-]+)@((?:[\w-]+\.)+[a-z]{2,})(?![\w-])/gi)]
+    .some(([, user, domain]) => user !== 'git' && !/(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid)$/i.test(domain));
+}
+
+// Terminal escapes, line breaks, and the characters that reverse the reading direction.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+
+// Where a skill is installed, the same for everybody.
+const HOME_PATH = /(?:\/home\/|\/Users\/|\\Users\\)[\w.-]+|(?<![\w./-])\/root\b|(?<![\w/])~\/(?!\.(?:claude|codex|agents)\/skills\b)/;
+
 /** The kinds of private detail in one piece of text. Never returns the text itself. */
 export function privateDetailsIn(text) {
   if (typeof text !== 'string') return [];
   const kinds = [];
   if (hasAddress(text)) kinds.push('a network address');
   if (SECRET_SHAPES.some((re) => re.test(text))) kinds.push('something shaped like a secret');
-  if (/\b[\w-]+\.(?:local|lan|internal|intranet|corp|home\.arpa)\b(?!\.\w)/i.test(text)) kinds.push('an internal host name');
-  if (/(?:\/home\/|\/Users\/|\\Users\\)[\w.-]+/.test(text)) kinds.push('a home folder path');
+  if (/(?<![\w-])[\w-]+\.(?:local|lan|internal|intranet|corp|home\.arpa|ts\.net)\b(?!\.\w)/i.test(text)) kinds.push('an internal host name');
+  if (HOME_PATH.test(text)) kinds.push('a home folder path');
+  if (hasEmail(text)) kinds.push('an email address');
+  if (CONTROL.test(text)) kinds.push('a control character');
   return kinds;
+}
+
+// Every piece of text in a value, nested field names included.
+function textsIn(value) {
+  if (typeof value === 'string') return [value];
+  if (!value || typeof value !== 'object') return [];
+  if (Array.isArray(value)) return value.flatMap(textsIn);
+  return Object.entries(value).flatMap(([k, v]) => (typeof v === 'string' ? [`${k}: ${v}`] : [k, ...textsIn(v)]));
 }
 
 /**
@@ -49,17 +76,22 @@ export function privateDetailsIn(text) {
  * name the field and the kind but never repeat the value.
  */
 export function privateDetailsInRegistration(body) {
-  const fields = { author: body.author, license: body.license };
-  for (const [key, value] of Object.entries(body.meta || {})) fields[`meta.${key}`] = value;
-  const problems = Object.entries(fields).flatMap(([field, value]) => {
-    const text = typeof value === 'string' ? value : JSON.stringify(value);
-    return privateDetailsIn(text).map((kind) => `${field} contains ${kind}`);
-  });
+  const fields = [['author', body.author], ['license', body.license]];
+  for (const [key, value] of Object.entries(body.meta || {})) {
+    // A field name can hold a private detail too, and then it is not repeated.
+    if (privateDetailsIn(key).length) fields.push(['a meta field name', key], ['a meta field', value]);
+    else fields.push([`meta.${key}`, value]);
+  }
+  const problems = fields.flatMap(([field, value]) =>
+    [...new Set(textsIn(value).flatMap(privateDetailsIn))]
+      // The author line is how somebody chooses to be named, and that may be an email address.
+      .filter((kind) => field !== 'author' || kind !== 'an email address')
+      .map((kind) => `${field} contains ${kind}`));
   if (hasKeyComment(body.publicKey)) problems.push('publicKey carries a comment, which is usually user@host: send only the key type and the key');
   return problems;
 }
 
-const SSH_KEY_WITH_COMMENT = /^((?:ssh|ecdsa|sk)-\S+\s+\S+)\s+\S/;
+const SSH_KEY_WITH_COMMENT = /^\s*((?:ssh|ecdsa|sk)-\S+\s+\S+)\s+\S/;
 
 export function hasKeyComment(publicKey) {
   return typeof publicKey === 'string' && SSH_KEY_WITH_COMMENT.test(publicKey);

@@ -80,7 +80,7 @@ test('an SSH signature over a manifest the registry never sees is NOT verified',
   assert.equal(verifySubmittedSignature(HASH_A, 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5', sshsig), false);
 });
 
-test('register stores signatureVerified true for a good signature and false for garbage', () => {
+test('register stores signatureVerified true for a good signature and false for one that does not match', () => {
   const store = openStore(tmpDir());
   const k = keypair();
 
@@ -95,10 +95,80 @@ test('register stores signatureVerified true for a good signature and false for 
   const bad = register(store, {
     hash: HASH_B,
     mode: 'unlisted',
-    publicKey: 'not a key',
-    signature: 'not a signature',
+    publicKey: k.pem,
+    signature: k.sign(HASH_A).toString('base64'),
   }).record;
   assert.equal(bad.signatureVerified, false);
+});
+
+// The log is public and permanent, so a key or signature field that holds
+// anything else is refused, not stored as unverified.
+const sshStr = (value) => {
+  const bytes = Buffer.from(value);
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(bytes.length);
+  return Buffer.concat([len, bytes]);
+};
+const sshLine = (k) => `ssh-ed25519 ${Buffer.concat([sshStr('ssh-ed25519'), sshStr(Buffer.from(k.rawHex, 'hex'))]).toString('base64')}`;
+const armour = (bytes) => `-----BEGIN SSH SIGNATURE-----\n${bytes.toString('base64').replace(/(.{70})/g, '$1\n')}\n-----END SSH SIGNATURE-----\n`;
+const sshsig = (k, { namespace = 'skillrights', reserved = '', tail = '' } = {}) => Buffer.concat([
+  Buffer.from('SSHSIG'), Buffer.from([0, 0, 0, 1]),
+  sshStr(Buffer.concat([sshStr('ssh-ed25519'), sshStr(Buffer.from(k.rawHex, 'hex'))])),
+  sshStr(namespace), sshStr(reserved), sshStr('sha512'),
+  sshStr(Buffer.concat([sshStr('ssh-ed25519'), sshStr(k.sign('x'))])), Buffer.from(tail),
+]);
+
+test('every signature format a client sends is accepted', () => {
+  const k = keypair();
+  const hex = k.sign(HASH_A).toString('hex');
+  for (const signature of [
+    hex, k.sign(HASH_A).toString('base64'), `ed25519:${hex}`, `skillrights-protect-v1:ed25519:${hex}`, `${hex}\n`, armour(sshsig(k)),
+  ]) {
+    assert.deepEqual(validateRegistration({ hash: HASH_A, mode: 'unlisted', publicKey: k.pem, signature }).errors, [], signature.slice(0, 40));
+  }
+});
+
+test('a signature field that holds anything else is refused and nothing is stored', () => {
+  const store = openStore(tmpDir());
+  const k = keypair();
+  const hex = k.sign(HASH_A).toString('hex');
+  for (const signature of [
+    '', 'not a signature', 'someone@corp.example 10.1.2.3', `someone@laptop:${hex}`, `${hex} someone@laptop`, 'ab'.repeat(32),
+    '-----BEGIN SSH SIGNATURE-----\nsomeone at laptop\n-----END SSH SIGNATURE-----',
+    armour(Buffer.from('SSHSIG someone@laptop')), `someone@laptop\n${armour(sshsig(k))}`, `${armour(sshsig(k))}someone@laptop`,
+    armour(sshsig(k, { namespace: 'someone@laptop' })), armour(sshsig(k, { reserved: 'someone@laptop' })), armour(sshsig(k, { tail: 'someone@laptop' })),
+  ]) {
+    assert.throws(() => register(store, { hash: HASH_A, mode: 'unlisted', publicKey: k.pem, signature }), (err) => {
+      assert.match(err.errors.join(' '), /signature is not in a format/);
+      assert.doesNotMatch(err.errors.join(' '), /someone/);
+      return true;
+    }, signature.slice(0, 60));
+  }
+  assert.equal(store.size(), 0);
+});
+
+test('a key field that holds anything but one public key is refused and nothing is stored', () => {
+  const store = openStore(tmpDir());
+  const k = keypair();
+  for (const publicKey of [
+    '', 'not a key', 'someone@corp.example 10.1.2.3', `# laptop\n${sshLine(k)}`, `${k.pem}someone@laptop`, `someone@laptop\n${k.pem}`,
+    `${sshLine(k)}\n${sshLine(k)}`, 'ssh-ed25519 ' + Buffer.from('someone@laptop').toString('base64'), `someone:${k.rawHex}`,
+    k.pem.replace('KEY-----\n', 'KEY-----\nComment: laptop\n'),
+  ]) {
+    assert.throws(() => register(store, { hash: HASH_A, mode: 'unlisted', publicKey }), /invalid registration/, publicKey.slice(0, 60));
+  }
+  assert.equal(store.size(), 0);
+});
+
+test('a key is stored without the spaces and newlines around it', () => {
+  const store = openStore(tmpDir());
+  const k = keypair();
+  const signature = k.sign(HASH_A).toString('hex');
+  for (const key of [sshLine(k), k.pem.trim(), k.rawHex, `ed25519:${k.rawHex}`]) {
+    const { record } = register(store, { hash: HASH_A, mode: 'unlisted', publicKey: ` \n${key}\n`, signature });
+    assert.equal(record.publicKey, key);
+    assert.equal(record.signatureVerified, true);
+  }
 });
 
 test('a signature with no key, or a key with no signature, is recorded honestly', () => {

@@ -8,8 +8,8 @@ import { verify as edVerify } from 'node:crypto';
 import { ulid } from './ulid.js';
 import { canonicalJSON, sha256Hex } from './canonical.js';
 import { leafHash, verifyInclusion } from './merkle.js';
-import { verifySubmittedSignature } from './signature.js';
-import { privateDetailsInRegistration } from './privateDetails.js';
+import { isKeyFormat, isSignatureFormat, verifySubmittedSignature } from './signature.js';
+import { hasKeyComment, privateDetailsInRegistration } from './privateDetails.js';
 
 export { verifySubmittedSignature };
 
@@ -41,6 +41,7 @@ const CAPS = {
   metaName: 120,
   metaDescription: 500,
   metaRepository: 300,
+  meta: 4000, // the whole object as JSON
 };
 
 function capped(value, cap) {
@@ -104,7 +105,17 @@ export function validateRegistration(body) {
       if (body.meta.name !== undefined && !capped(body.meta.name, CAPS.metaName)) errors.push('meta.name too long');
       if (body.meta.description !== undefined && !capped(body.meta.description, CAPS.metaDescription)) errors.push('meta.description too long');
       if (body.meta.repository !== undefined && !capped(body.meta.repository, CAPS.metaRepository)) errors.push('meta.repository too long');
+      if (JSON.stringify(body.meta).length > CAPS.meta) errors.push('meta too long');
     }
+  }
+  // Only text of an allowed size is scanned, so a huge value cannot stall the service.
+  if (errors.length > 0) return { ok: false, code: 'invalid_registration', errors };
+
+  if (typeof body.publicKey === 'string' && !hasKeyComment(body.publicKey) && !isKeyFormat(body.publicKey)) {
+    errors.push('publicKey is not in a format the registry knows: an OpenSSH public key line, a PEM public key, or 32 bytes in hex');
+  }
+  if (typeof body.signature === 'string' && !isSignatureFormat(body.signature)) {
+    errors.push('signature is not in a format the registry knows: 64 bytes in hex or base64, or an SSH signature in the skillrights namespace');
   }
   // The log is public and permanent: refuse here, whatever client sent it.
   errors.push(...privateDetailsInRegistration(body));
@@ -137,7 +148,7 @@ export function register(store, body, now = () => new Date()) {
     artifact: { algorithm: 'sha256', sha256: body.hash },
     ...(body.license !== undefined ? { license: body.license } : {}),
     ...(body.author !== undefined ? { author: body.author } : {}),
-    ...(body.publicKey !== undefined ? { publicKey: body.publicKey } : {}),
+    ...(body.publicKey !== undefined ? { publicKey: body.publicKey.trim() } : {}),
     ...(body.signature !== undefined ? { signature: body.signature } : {}),
     ...(signatureVerified !== undefined ? { signatureVerified } : {}),
     ...(body.supersedes !== undefined ? { supersedes: body.supersedes } : {}),
