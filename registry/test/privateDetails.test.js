@@ -5,7 +5,7 @@ import { privateDetailsIn, hasKeyComment, withoutKeyComment } from '../lib/priva
 import { validateRegistration } from '../lib/registry.js';
 
 const HASH = 'a'.repeat(64);
-const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIABCDEFG';
+const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'; // a whole key: 32 bytes, 0 to 31
 const errorsFor = (extra) => validateRegistration({ hash: HASH, mode: 'public', ...extra }).errors;
 
 test('the CLI and the registry hold the same file', () => {
@@ -37,6 +37,13 @@ test('private details are found', () => {
     ['token=<your-token>' + 'hunter22', 'something shaped like a secret'],
     ['token=<your-token> password=' + 'hunter22', 'something shaped like a secret'],
     ['token=<' + 'hunter22>', 'something shaped like a secret'],
+    ['the box at 10.1\u200b.2.3', 'a network address'],
+    ['ask someone\uff20' + 'somewhere.io first', 'an email address'],
+    ['ssh build\uff0einternal first', 'an internal host name'],
+    ['host\u200b10.1.2.3', 'a network address'],
+    ['build.internal\u200b.x', 'an internal host name'],
+    ['a/b\u200b/root', 'a home folder path'],
+    ['z\u200bsk-' + 'a1B2'.repeat(10), 'something shaped like a secret'],
     ['clear \u001b[2J the screen', 'a control character'],
     ['a\u009b31m b', 'a control character'],
     ['reads \u202egnp.exe', 'a control character'],
@@ -118,6 +125,7 @@ test('a long crafted value cannot stall the registry', () => {
     { publicKey: `-----BEGIN PUBLIC KEY-----${spaces}` }, { publicKey: `ssh-ed25519${spaces}` },
     { signature: `-----BEGIN SSH SIGNATURE-----${spaces}x` }, { signature: `-----BEGIN SSH SIGNATURE-----${' '.repeat(7900)}x` },
     { meta: { x: 'a-'.repeat(1900) } }, { meta: { x: 'ey' + 'J-eyJ-'.repeat(600) } }, { author: 'a'.repeat(long) },
+    { meta: { x: '\ufdfa'.repeat(3900) } },
   ]) {
     const start = performance.now();
     errorsFor(extra);

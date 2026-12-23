@@ -56,10 +56,47 @@ const PEM_KEY_RE = /^-----BEGIN ((?:RSA )?PUBLIC KEY)-----[A-Za-z0-9+/=\s]+-----
 const SSH_SIGNATURE_RE = /^-----BEGIN SSH SIGNATURE-----([A-Za-z0-9+/=\s]+)-----END SSH SIGNATURE-----$/;
 const RAW_SIGNATURE_RE = /^(?:skillrights-protect-v1:)?(?:ed25519:)?([A-Za-z0-9+/]+={0,2})$/;
 
+// Every string of an SSH wire-format value, or null if bytes are left over.
+function sshStrings(buf) {
+  const parts = [];
+  let offset = 0;
+  while (offset < buf.length) {
+    const part = sshString(buf, offset);
+    if (!part) return null;
+    parts.push(part.value);
+    offset = part.next;
+  }
+  return parts;
+}
+
+// What follows the type name in each plain key. Certificates are left out on
+// purpose: they carry a readable key id and user names. A security key names
+// its application, which is free text unless it is the default, 'ssh:'.
+const curveKey = (curve, size) => ([name, point]) => String(name) === curve && point.length === size;
+const SSH_KEY_PARTS = {
+  'ssh-ed25519': [1, ([raw]) => raw.length === 32],
+  'ssh-rsa': [2, ([exponent, modulus]) => exponent.length <= 8 && modulus.length >= 128],
+  'ecdsa-sha2-nistp256': [2, curveKey('nistp256', 65)],
+  'ecdsa-sha2-nistp384': [2, curveKey('nistp384', 97)],
+  'ecdsa-sha2-nistp521': [2, curveKey('nistp521', 133)],
+  'sk-ssh-ed25519@openssh.com': [2, ([raw, application]) => raw.length === 32 && String(application) === 'ssh:'],
+  'sk-ecdsa-sha2-nistp256@openssh.com': [3, ([name, point, application]) =>
+    curveKey('nistp256', 65)([name, point]) && String(application) === 'ssh:'],
+};
+
+// The type name of a plain SSH public key, or null for anything else.
+function plainSshKeyType(blob) {
+  const [type, ...rest] = sshStrings(blob) || [];
+  const name = String(type);
+  if (!Object.hasOwn(SSH_KEY_PARTS, name)) return null;
+  const [count, fits] = SSH_KEY_PARTS[name];
+  return rest.length === count && fits(rest) ? name : null;
+}
+
 export function isKeyFormat(publicKey) {
   const value = publicKey.trim();
   const ssh = SSH_KEY_RE.exec(value);
-  if (ssh) return sshString(Buffer.from(ssh[2], 'base64'), 0)?.value.toString() === ssh[1];
+  if (ssh) return plainSshKeyType(Buffer.from(ssh[2], 'base64')) === ssh[1];
   if (PEM_KEY_RE.test(value)) {
     try { return Boolean(createPublicKey(value)); } catch { return false; }
   }
@@ -70,16 +107,10 @@ export function isKeyFormat(publicKey) {
 // reserved, hash name and signature, with nothing left over.
 function isSshSignature(bytes) {
   if (bytes.subarray(0, 6).toString() !== 'SSHSIG') return false;
-  const parts = [];
-  let offset = 10;
-  while (parts.length < 5) {
-    const part = sshString(bytes, offset);
-    if (!part) return false;
-    parts.push(part.value);
-    offset = part.next;
-  }
+  const parts = sshStrings(bytes.subarray(10));
+  if (parts?.length !== 5 || !plainSshKeyType(parts[0])) return false;
   const [, namespace, reserved, hash] = parts.map(String);
-  return offset === bytes.length && namespace === 'skillrights' && reserved === '' && /^sha(?:256|512)$/.test(hash);
+  return namespace === 'skillrights' && reserved === '' && /^sha(?:256|512)$/.test(hash);
 }
 
 export function isSignatureFormat(signature) {

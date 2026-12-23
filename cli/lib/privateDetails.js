@@ -50,15 +50,21 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u20
 // Where a skill is installed, the same for everybody.
 const HOME_PATH = /(?:\/home\/|\/Users\/|\\Users\\)[\w.-]+|(?<![\w./-])\/root\b|(?<![\w/])~\/(?!\.(?:claude|codex|agents)\/skills\b)/;
 
+const INTERNAL_HOST = /(?<![\w-])[\w-]+\.(?:local|lan|internal|intranet|corp|home\.arpa|ts\.net)\b(?!\.\w)/i;
+
 /** The kinds of private detail in one piece of text. Never returns the text itself. */
 export function privateDetailsIn(text) {
   if (typeof text !== 'string') return [];
+  // Both as sent and as a person would read it: invisible characters gone,
+  // full-width letters plain. Either reading alone can hide something.
+  const readings = [text, text.normalize('NFKC').replace(/\p{Cf}/gu, '')];
+  const found = (test) => readings.some(test);
   const kinds = [];
-  if (hasAddress(text)) kinds.push('a network address');
-  if (SECRET_SHAPES.some((re) => re.test(text))) kinds.push('something shaped like a secret');
-  if (/(?<![\w-])[\w-]+\.(?:local|lan|internal|intranet|corp|home\.arpa|ts\.net)\b(?!\.\w)/i.test(text)) kinds.push('an internal host name');
-  if (HOME_PATH.test(text)) kinds.push('a home folder path');
-  if (hasEmail(text)) kinds.push('an email address');
+  if (found(hasAddress)) kinds.push('a network address');
+  if (found((t) => SECRET_SHAPES.some((re) => re.test(t)))) kinds.push('something shaped like a secret');
+  if (found((t) => INTERNAL_HOST.test(t))) kinds.push('an internal host name');
+  if (found((t) => HOME_PATH.test(t))) kinds.push('a home folder path');
+  if (found(hasEmail)) kinds.push('an email address');
   if (CONTROL.test(text)) kinds.push('a control character');
   return kinds;
 }

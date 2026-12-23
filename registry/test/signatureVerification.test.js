@@ -111,9 +111,15 @@ const sshStr = (value) => {
 };
 const sshLine = (k) => `ssh-ed25519 ${Buffer.concat([sshStr('ssh-ed25519'), sshStr(Buffer.from(k.rawHex, 'hex'))]).toString('base64')}`;
 const armour = (bytes) => `-----BEGIN SSH SIGNATURE-----\n${bytes.toString('base64').replace(/(.{70})/g, '$1\n')}\n-----END SSH SIGNATURE-----\n`;
-const sshsig = (k, { namespace = 'skillrights', reserved = '', tail = '' } = {}) => Buffer.concat([
+const ED25519_CERT = 'ssh-ed25519-cert-v01@openssh.com';
+// OpenSSH PROTOCOL.certkeys: the fields up to the key id and the user names.
+const certBlob = (k) => Buffer.concat([
+  sshStr(ED25519_CERT), sshStr(Buffer.alloc(32, 7)), sshStr(Buffer.from(k.rawHex, 'hex')),
+  Buffer.alloc(8), Buffer.from([0, 0, 0, 1]), sshStr('someone@laptop'), sshStr(sshStr('someone')),
+]);
+const sshsig = (k, { namespace = 'skillrights', reserved = '', tail = '', key } = {}) => Buffer.concat([
   Buffer.from('SSHSIG'), Buffer.from([0, 0, 0, 1]),
-  sshStr(Buffer.concat([sshStr('ssh-ed25519'), sshStr(Buffer.from(k.rawHex, 'hex'))])),
+  sshStr(key || Buffer.concat([sshStr('ssh-ed25519'), sshStr(Buffer.from(k.rawHex, 'hex'))])),
   sshStr(namespace), sshStr(reserved), sshStr('sha512'),
   sshStr(Buffer.concat([sshStr('ssh-ed25519'), sshStr(k.sign('x'))])), Buffer.from(tail),
 ]);
@@ -156,6 +162,51 @@ test('a key field that holds anything but one public key is refused and nothing 
     k.pem.replace('KEY-----\n', 'KEY-----\nComment: laptop\n'),
   ]) {
     assert.throws(() => register(store, { hash: HASH_A, mode: 'unlisted', publicKey }), /invalid registration/, publicKey.slice(0, 60));
+  }
+  assert.equal(store.size(), 0);
+});
+
+test('every plain OpenSSH key type is accepted, alone and inside an SSH signature', () => {
+  const k = keypair();
+  const raw = Buffer.from(k.rawHex, 'hex');
+  for (const [type, ...parts] of [
+    ['ssh-ed25519', raw], ['ssh-rsa', Buffer.from([1, 0, 1]), Buffer.alloc(257, 1)],
+    ['ecdsa-sha2-nistp256', 'nistp256', Buffer.alloc(65, 4)], ['ecdsa-sha2-nistp384', 'nistp384', Buffer.alloc(97, 4)],
+    ['ecdsa-sha2-nistp521', 'nistp521', Buffer.alloc(133, 4)],
+    ['sk-ssh-ed25519@openssh.com', raw, 'ssh:'], ['sk-ecdsa-sha2-nistp256@openssh.com', 'nistp256', Buffer.alloc(65, 4), 'ssh:'],
+  ]) {
+    const blob = Buffer.concat([type, ...parts].map(sshStr));
+    const body = { hash: HASH_A, mode: 'unlisted', publicKey: `${type} ${blob.toString('base64')}`, signature: armour(sshsig(k, { key: blob })) };
+    assert.deepEqual(validateRegistration(body).errors, [], type);
+  }
+});
+
+// An OpenSSH certificate carries a key id, usually user@host, and user names.
+// They are base64 inside the key, so the text scan cannot see them.
+test('a certificate, or a key with readable text inside it, is refused as a key and inside an SSH signature', () => {
+  const store = openStore(tmpDir());
+  const k = keypair();
+  const raw = Buffer.from(k.rawHex, 'hex');
+  const blobs = [
+    [ED25519_CERT, certBlob(k)],
+    ['ssh-ed25519', certBlob(k)],
+    ['ssh-ed25519', Buffer.concat(['ssh-ed25519', raw, 'someone@laptop'].map(sshStr))],
+    ['ssh-ed25519', Buffer.concat([sshStr('ssh-ed25519'), sshStr(raw), Buffer.from('someone@laptop')])],
+    ['ssh-ed25519', Buffer.concat(['ssh-ed25519', 'someone@laptop'].map(sshStr))],
+    ['ssh-rsa', Buffer.concat(['ssh-rsa', 'someone@laptop', Buffer.alloc(257, 1)].map(sshStr))],
+    ['ecdsa-sha2-nistp256', Buffer.concat(['ecdsa-sha2-nistp256', 'someone@laptop', Buffer.alloc(65, 4)].map(sshStr))],
+    ['sk-ssh-ed25519@openssh.com', Buffer.concat(['sk-ssh-ed25519@openssh.com', raw, 'ssh:someone@laptop'].map(sshStr))],
+    ['ssh-someone@laptop', Buffer.concat(['ssh-someone@laptop', raw].map(sshStr))],
+  ];
+  for (const type of ['ssh-rsa-cert-v01@openssh.com', 'ecdsa-sha2-nistp256-cert-v01@openssh.com', 'sk-ssh-ed25519-cert-v01@openssh.com']) {
+    blobs.push([type, Buffer.concat([type, raw, 'someone@laptop'].map(sshStr))]);
+  }
+  for (const [type, blob] of blobs) {
+    const name = `${type} ${blob.length}`;
+    assert.throws(() => register(store, { hash: HASH_A, mode: 'unlisted', publicKey: `${type} ${blob.toString('base64')}` }),
+      (err) => /publicKey is not in a format/.test(err.errors.join(' ')), name);
+    assert.throws(() => register(store, { hash: HASH_A, mode: 'unlisted', signature: armour(sshsig(k, { key: blob })) }),
+      (err) => /signature is not in a format/.test(err.errors.join(' ')), name);
   }
   assert.equal(store.size(), 0);
 });

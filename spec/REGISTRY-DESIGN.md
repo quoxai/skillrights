@@ -108,7 +108,10 @@ as `signatureVerified`:
   known format. Until then any text was stored as unverified, and the log is
   public and permanent, so a user name or address sent by mistake would have
   stayed there. A key is accepted without its comment, and stored without the
-  spaces around it. `meta` as a whole is limited to 4000 characters of JSON.
+  spaces around it. OpenSSH certificates (`-cert-v01@openssh.com`) are refused,
+  alone or inside an SSH signature, because they carry a key id and user names.
+  So is a security key whose application is anything but the default `ssh:`.
+  `meta` as a whole is limited to 4000 characters of JSON.
 - **absent** when the record carries no signature at all.
 
 What the CLI submits, since 0.2.4 (SR-SIGV, 2026-09-11): the CLI reads the
