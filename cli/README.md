@@ -112,7 +112,7 @@ neither identity nor ownership: relating a key to a person or organisation
 is separate evidence this tool does not hold, and nothing here speaks to
 authorship, originality, or the date of signing.
 
-### `skillrights register [dir] [--public] [--registry <url>] [--supersedes <sha256>] [--repository <url>]`
+### `skillrights register [dir] [--public] [--registry <url>] [--supersedes <sha256>] [--repository <url>] [--dry-run] [--yes]`
 
 Signs (or re-signs) the skill, then registers its manifest hash in the
 SkillRights Registry (default `https://registry.skillrights.org`), an
@@ -129,6 +129,15 @@ mode) enters a PUBLIC append-only log readable by anyone, even when
 unlisted. Unlisted controls only whether the skill is listed in the
 directory at skillrights.org/registry, never whether the record is public.
 Your skill content never leaves the machine in either mode.
+
+It then prints the whole record and asks before sending, because a record
+cannot be deleted. `--dry-run` stops after printing. `--yes` skips the
+question, and a run with no terminal needs it.
+
+Text that holds a network address, an internal host name, a home folder path
+or something shaped like a secret is refused, and nothing is sent. This
+catches known shapes only, so read the printed record too. Your public key is
+sent without its comment, which is usually `user@host`.
 
 A registration establishes that this exact artefact existed by this time,
 and records the key and signature submitted with it. The registry reports

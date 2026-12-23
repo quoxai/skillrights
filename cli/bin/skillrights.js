@@ -6,6 +6,7 @@ import { runSign } from '../lib/sign.js';
 import { runVerify } from '../lib/verify.js';
 import { formatPosture } from '../lib/posture.js';
 import { runRegister, runReceipt, runReceiptUpgrade, runReceiptExtractOts } from '../lib/register.js';
+import { createInterface } from 'node:readline/promises';
 import { VARIANT_KEYS } from '../lib/identifiers.js';
 
 const USAGE = `skillrights - declare and verify AI agent skill licence terms
@@ -17,7 +18,7 @@ Usage:
   skillrights sign [dir] [--key ~/.ssh/id_ed25519]
   skillrights verify [dir] [--signers <allowed_signers_file>] [--identity <name>]
   skillrights posture
-  skillrights register [dir] [--public] [--registry <url>] [--supersedes <sha256>] [--repository <url>]
+  skillrights register [dir] [--public] [--registry <url>] [--supersedes <sha256>] [--repository <url>] [--dry-run] [--yes]
   skillrights receipt [dir]
   skillrights receipt --upgrade [dir] [--registry <url>]
   skillrights receipt --offline [dir]
@@ -34,14 +35,27 @@ No telemetry, no accounts. Every command runs locally and offline, except
 author; plus name/description with --public) to the registry you name.
 Skill content never leaves the machine. Registrations go into a PUBLIC
 append-only log in both modes; --public additionally lists the skill in the
-directory, and the default (unlisted) does not. A registration proves
+directory, and the default (unlisted) does not. \`register\` shows the whole
+record and asks before sending; --yes skips the question, --dry-run sends
+nothing. It refuses text holding network addresses or secrets. A registration proves
 existence at a time and a signer's claim; it does not prove legal ownership.`;
 
 // Flags that are ALWAYS boolean and must never swallow the following token as
 // their value. Without this, `receipt --upgrade <dir>` (the order the usage
 // documents) bound the directory to `upgrade` and left no positional, so the
 // command looked in the cwd and reported "no receipt found".
-const BOOLEAN_FLAGS = new Set(['public', 'yes', 'upgrade', 'offline', 'extract-ots']);
+const BOOLEAN_FLAGS = new Set(['public', 'yes', 'dry-run', 'upgrade', 'offline', 'extract-ots']);
+
+/** A record cannot be deleted, so a run nobody can answer needs --yes. */
+async function confirmRegistration() {
+  if (!process.stdin.isTTY) throw new Error('nothing was sent: check the record above, then run again with --yes');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return /^y(es)?$/i.test((await rl.question('Send this record? It cannot be deleted. [y/N] ')).trim());
+  } finally {
+    rl.close();
+  }
+}
 
 function parseArgs(argv) {
   const positional = [];
@@ -161,7 +175,11 @@ async function main() {
       }
 
       case 'register': {
-        const result = await runRegister(positional, flags);
+        const result = await runRegister(positional, flags, fetch, console.log, flags.yes ? null : confirmRegistration);
+        if (result.dryRun) {
+          console.log('Dry run: nothing was sent.');
+          break;
+        }
         console.log(`Registered: ${result.srid}`);
         console.log(`Hash:       sha256:${result.hash}`);
         console.log(`Mode:       ${result.mode}${result.mode === 'unlisted' ? ' (in the public log, not in the directory)' : ''}`);

@@ -5,6 +5,7 @@ import { readSkillFrontmatter } from './skillfile.js';
 import { getField } from './frontmatter.js';
 import { verifyReceiptBundle, verifyAnchor, RECEIPT_NAME } from './receipt.js';
 import { canonicalJSON } from './hash.js';
+import { privateDetailsInRegistration, withoutKeyComment } from './privateDetails.js';
 
 /**
  * A receipt can be internally perfect and still describe a DIFFERENT
@@ -52,7 +53,30 @@ export const REGISTRATION_DISCLOSURE =
   'What you submit (the hash, claimed author, public key, signature, licence identifier and mode) enters a PUBLIC append-only log, readable by anyone, even when unlisted. Unlisted controls only whether the skill appears in the directory at skillrights.org/registry. Your skill content never leaves this machine.';
 
 /**
- * `skillrights register [dir] [--public] [--registry <url>] [--supersedes <sha256>] [--key <path>]`
+ * A test run that forgets --registry must not reach the real log: records
+ * there are permanent. An injected fetchFn is not the network, so it is left alone.
+ */
+function refuseRealRegistryUnderTest(registry, fetchFn, env = process.env) {
+  if (fetchFn !== globalThis.fetch) return;
+  if (!env.NODE_TEST_CONTEXT && !env.VITEST && !env.JEST_WORKER_ID) return;
+  if (new URL(registry).hostname !== new URL(DEFAULT_REGISTRY).hostname) return;
+  throw new Error('refusing to write to the real registry from a test run: pass --registry with a local one');
+}
+
+/** The record as the log will hold it, minus the long key and signature bytes. */
+function formatPreview(body, registry) {
+  const rows = [
+    ['hash', body.hash], ['mode', body.mode], ['license', body.license], ['author', body.author],
+    ['publicKey', body.publicKey && 'your public key, without its comment'], ['signature', body.signature && 'your signature'],
+    ['supersedes', body.supersedes],
+    ...Object.entries(body.meta || {}).map(([k, v]) => [`meta.${k}`, v]),
+  ];
+  return [`To be written to ${registry}, permanently and in public:`,
+    ...rows.filter(([, v]) => v !== undefined).map(([k, v]) => `  ${k}: ${v}`)].join('\n');
+}
+
+/**
+ * `skillrights register [dir] [--public] [--dry-run] [--yes] [--registry <url>] [--supersedes <sha256>] [--key <path>]`
  *
  * The ONLY networked verb in this CLI, and it says so. Signs (or re-signs)
  * the skill locally, then sends ONLY the evidence to the registry: the
@@ -64,8 +88,12 @@ export const REGISTRATION_DISCLOSURE =
  * The returned receipt is verified locally (inclusion proof + tree head
  * signature) BEFORE it is saved; a receipt this CLI writes has always been
  * checked, not just downloaded.
+ *
+ * Before sending, the record is scanned for private details (a hit refuses
+ * the registration) and printed in full. `--dry-run` stops there. When a
+ * `confirm` function is given it must return true for anything to be sent.
  */
-export async function runRegister(positional, flags, fetchFn = fetch, log = console.log) {
+export async function runRegister(positional, flags, fetchFn = fetch, log = console.log, confirm = null) {
   const dir = path.resolve(positional[0] || '.');
   const registry = String(flags.registry || DEFAULT_REGISTRY).replace(/\/$/, '');
   const mode = flags.public ? 'public' : 'unlisted';
@@ -102,12 +130,12 @@ export async function runRegister(positional, flags, fetchFn = fetch, log = cons
   let signatureKind = 'none';
   if (sign.hashSignature && sign.publicKeyLine) {
     body.signature = sign.hashSignature;
-    body.publicKey = sign.publicKeyLine;
+    body.publicKey = withoutKeyComment(sign.publicKeyLine);
     signatureKind = 'artifact-hash';
   } else if (sign.signed) {
     body.signature = fs.readFileSync(path.join(dir, SIG_NAME), 'utf8');
     const pubPath = `${sign.keyPath}.pub`;
-    if (fs.existsSync(pubPath)) body.publicKey = fs.readFileSync(pubPath, 'utf8').trim();
+    if (fs.existsSync(pubPath)) body.publicKey = withoutKeyComment(fs.readFileSync(pubPath, 'utf8').trim());
     signatureKind = 'manifest-file';
   }
 
@@ -135,6 +163,16 @@ export async function runRegister(positional, flags, fetchFn = fetch, log = cons
 
   log(REGISTRATION_DISCLOSURE);
   log('');
+  log(formatPreview(body, registry));
+  log('');
+
+  const problems = privateDetailsInRegistration(body);
+  if (problems.length > 0) {
+    throw new Error(`nothing was sent: ${problems.join('; ')}. The log is public and permanent, so change the skill's text first`);
+  }
+  if (flags['dry-run']) return { dir, registry, mode, dryRun: true, body };
+  if (confirm && !(await confirm())) throw new Error('nothing was sent: not confirmed');
+  refuseRealRegistryUnderTest(registry, fetchFn);
 
   const res = await fetchFn(`${registry}/api/v1/register`, {
     method: 'POST',

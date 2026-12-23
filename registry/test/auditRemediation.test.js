@@ -281,6 +281,36 @@ test('F6: a plain-http origin is refused even when its host is allowlisted', asy
   assert.equal(failures.length, 1);
 });
 
+// Live 2026-12-23: the pools answer with their server's own name, so no root had been upgraded since the allowlist landed.
+test('F6: the default pools can be upgraded from the servers they name, and only from those', async () => {
+  const servers = [
+    'https://alice.btc.calendar.opentimestamps.org',
+    'https://bob.btc.calendar.opentimestamps.org',
+    'https://finney.calendar.eternitywall.com',
+  ];
+  const run = async (uris, opts) => {
+    const file = buildDetachedOts(randomBytes(32), uris.map((u) => fakeCalendarResponse(randomBytes(16), u)));
+    const seen = [];
+    const r = await upgradeOts(file, async (url) => {
+      seen.push(new URL(url).origin);
+      return { ok: true, status: 200, arrayBuffer: async () => bitcoinContinuation(randomBytes(4), 967122) };
+    }, opts);
+    return { ...r, seen };
+  };
+  const good = await run(servers);
+  assert.deepEqual(good.failures, []);
+  assert.equal(good.upgraded, 3);
+
+  const lookalikes = await run(['https://alice.btc.calendar.opentimestamps.org.evil.example', 'https://evil.calendar.eternitywall.com']);
+  assert.deepEqual(lookalikes.seen, []);
+  assert.equal(lookalikes.failures.length, 2);
+
+  // A registry configured with its own calendar does not inherit the pool servers.
+  const custom = await run([servers[0]], { calendars: CAL });
+  assert.deepEqual(custom.seen, []);
+  assert.equal(custom.failures.length, 1);
+});
+
 // --- F7: caps apply while streaming --------------------------------------
 
 /** A response with NO content-length whose body streams `total` bytes. */

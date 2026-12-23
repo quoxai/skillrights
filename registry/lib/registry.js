@@ -9,6 +9,7 @@ import { ulid } from './ulid.js';
 import { canonicalJSON, sha256Hex } from './canonical.js';
 import { leafHash, verifyInclusion } from './merkle.js';
 import { verifySubmittedSignature } from './signature.js';
+import { privateDetailsInRegistration } from './privateDetails.js';
 
 export { verifySubmittedSignature };
 
@@ -105,6 +106,8 @@ export function validateRegistration(body) {
       if (body.meta.repository !== undefined && !capped(body.meta.repository, CAPS.metaRepository)) errors.push('meta.repository too long');
     }
   }
+  // The log is public and permanent: refuse here, whatever client sent it.
+  errors.push(...privateDetailsInRegistration(body));
   return { ok: errors.length === 0, code: errors.length === 0 ? null : 'invalid_registration', errors };
 }
 

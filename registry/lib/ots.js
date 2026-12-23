@@ -18,13 +18,26 @@ import { createHash } from 'node:crypto';
  * so a malicious or compromised calendar could aim the registry process at an
  * internal service (audit, 2026-09-11). The worker overrides it from
  * REGISTRY_CALENDARS; whatever it is configured with is both where digests go
- * and the only place upgrades may be fetched from.
+ * and, with POOL_SERVERS below, the only place upgrades may be fetched from.
  */
 export const DEFAULT_CALENDARS = [
   'https://a.pool.opentimestamps.org',
   'https://b.pool.opentimestamps.org',
   'https://a.pool.eternitywall.com',
 ];
+
+/**
+ * A pool address is a front: the pending attestation it returns names the
+ * calendar server behind it, and that server holds the Bitcoin proof. Fixed
+ * here, never read from an attestation, so the SSRF allowlist stays closed.
+ * Without it every upgrade was refused and roots stayed pending from
+ * 2026-09-11 to 2026-12-23.
+ */
+const POOL_SERVERS = {
+  'https://a.pool.opentimestamps.org': 'https://alice.btc.calendar.opentimestamps.org',
+  'https://b.pool.opentimestamps.org': 'https://bob.btc.calendar.opentimestamps.org',
+  'https://a.pool.eternitywall.com': 'https://finney.calendar.eternitywall.com',
+};
 
 export const OTS_MAGIC = Buffer.from(
   '004f70656e54696d657374616d7073000050726f6f6600bf89e2e884e89294',
@@ -346,13 +359,15 @@ export async function submitToCalendars(digest, calendars, fetchFn = fetch) {
   return { responses, failures };
 }
 
-/** The https origins upgrades may be fetched from, from a calendar list. */
+/** The https origins upgrades may be fetched from: each calendar, plus the server behind it when it is a known pool. */
 export function allowedUpgradeOrigins(calendars = DEFAULT_CALENDARS) {
   const origins = new Set();
   for (const base of calendars) {
     try {
       const u = new URL(base);
-      if (u.protocol === 'https:') origins.add(u.origin);
+      if (u.protocol !== 'https:') continue;
+      origins.add(u.origin);
+      if (POOL_SERVERS[u.origin]) origins.add(POOL_SERVERS[u.origin]);
     } catch { /* a malformed configured calendar simply allows nothing */ }
   }
   return origins;

@@ -102,9 +102,11 @@
     <div class="registry-guide">
     <h2 id="register">Register a skill<a class="anchor" href="#register" aria-label="Link to this section">#</a></h2>
     <p><a href="/#how-it-works">See how it works: from a skill folder to the register &rarr;</a></p>
-    <p>From the skill directory, with the <a href="/adopt/">CLI</a> (0.2.3 or later):</p>
+    <p>From the skill directory, with the <a href="/adopt/">CLI</a> (0.3.0 or later):</p>
     <pre tabindex="0"><code>npx skillrights register            # unlisted: only the hash and evidence leave your machine
-npx skillrights register --public   # adds name and description to this directory</code></pre>
+npx skillrights register --public   # adds name and description to this directory
+npx skillrights register --dry-run  # shows the whole record and sends nothing</code></pre>
+    <p>The command shows the whole record and asks before sending, because a record cannot be deleted. It refuses text that holds a network address or something shaped like a secret, and so does the registry. That check catches known shapes only, so read the record too.</p>
     <p>Both modes return a permanent SRID and save a portable receipt (Merkle inclusion proof plus signed tree head) that is verified locally before it is written, and re-checkable offline forever with <code class="inline">npx skillrights receipt</code>. In unlisted mode the registration is real and provable but appears here only in the aggregate count, until you choose otherwise. Unlisted is not confidential: what you submit (hash, claimed author, key, signature, licence and mode) enters the public append-only log either way, and unlisted controls only this directory listing.</p>
 
     <h2 id="what-it-proves">What it proves<a class="anchor" href="#what-it-proves" aria-label="Link to this section">#</a></h2>
