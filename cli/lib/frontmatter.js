@@ -43,14 +43,23 @@ function unquote(value) {
   return trimmed;
 }
 
-// Reads a flat top-level `key: value` scalar from within the frontmatter
-// block. Returns null if the key is absent.
+// Reads a top-level `key: value` scalar from within the frontmatter block,
+// including one that runs over several indented lines (`key: |`, `key: >`,
+// or plain text that wraps). Reading only the first line put a bare "|" in
+// the permanent record as the description. Lines are joined with spaces: the
+// registry shows a description as one paragraph. Null if the key is absent.
 export function getField(parsed, key) {
   if (!parsed.hasFrontmatter) return null;
   const re = new RegExp(`^${key}\\s*:\\s*(.*)$`);
   for (let i = 1; i < parsed.endIndex; i++) {
     const match = re.exec(parsed.lines[i]);
-    if (match) return unquote(match[1]);
+    if (!match) continue;
+    const more = [];
+    for (let j = i + 1; j < parsed.endIndex && /^(\s|$)/.test(parsed.lines[j]); j++) {
+      more.push(parsed.lines[j].trim());
+    }
+    const first = /^[|>][-+0-9]*\s*(#.*)?$/.test(match[1]) ? '' : match[1].trim();
+    return unquote([first, ...more].filter(Boolean).join(' '));
   }
   return null;
 }

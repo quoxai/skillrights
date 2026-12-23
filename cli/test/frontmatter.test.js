@@ -68,3 +68,15 @@ test('setField is idempotent when run twice with the same value', () => {
   const twice = setField(once, 'license', 'LicenseRef-SkillRights-Open-1.0');
   assert.equal(once, twice);
 });
+
+// Found 2026-12-23 previewing our own skills: 9 of 49 would have been
+// registered for good with the description "|".
+test('getField reads a value that runs over several lines', () => {
+  const read = (yaml) => getField(splitFrontmatter(`---\n${yaml}\nname: x\n---\n`), 'description');
+  assert.equal(read('description: |\n  First line.\n\n  Second line.'), 'First line. Second line.');
+  assert.equal(read('description: >-\n  Folded\n  text.'), 'Folded text.');
+  assert.equal(read('description: "Quoted\n  and wrapped."'), 'Quoted and wrapped.');
+  assert.equal(read('description: Plain\n  and wrapped.'), 'Plain and wrapped.');
+  assert.equal(read('description: One line.'), 'One line.');
+  assert.equal(read('description:'), '');
+});
